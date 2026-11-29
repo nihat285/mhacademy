@@ -1,4 +1,4 @@
-import { and, asc, count, eq, ilike, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, lte, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { admissionScores as t } from "@/db/schema";
 import { escapeLike } from "./catalog";
@@ -19,6 +19,8 @@ export const GROUP_HINT: Record<number, string> = {
 };
 
 export interface AdmissionFilters {
+  /** Publication year; defaults to ADMISSION_YEAR. */
+  year?: number;
   q?: string;
   group?: number;
   lang?: "az" | "ru";
@@ -33,7 +35,7 @@ export interface AdmissionFilters {
 }
 
 function where(f: AdmissionFilters): SQL | undefined {
-  const c: (SQL | undefined)[] = [eq(t.year, ADMISSION_YEAR)];
+  const c: (SQL | undefined)[] = [eq(t.year, f.year ?? ADMISSION_YEAR)];
   if (f.group) c.push(eq(t.groupNo, f.group));
   if (f.lang) c.push(eq(t.lang, f.lang));
   if (f.university) c.push(eq(t.university, f.university));
@@ -68,16 +70,20 @@ export async function searchAdmissionScores(f: AdmissionFilters) {
   return { rows, total };
 }
 
-export async function getAdmissionFacets() {
+/** Years that have data, newest first. */
+export async function getAdmissionYears(): Promise<number[]> {
+  const rows = await db.selectDistinct({ year: t.year }).from(t).orderBy(desc(t.year));
+  return rows.map((r) => r.year);
+}
+
+export async function getAdmissionFacets(year: number = ADMISSION_YEAR) {
   const [groups, universities, [stats]] = await Promise.all([
-    db.select({ group: t.groupNo, n: count() }).from(t).where(eq(t.year, ADMISSION_YEAR)).groupBy(t.groupNo).orderBy(asc(t.groupNo)),
-    db.select({ name: t.university, n: count() }).from(t).where(eq(t.year, ADMISSION_YEAR)).groupBy(t.university).orderBy(asc(t.university)),
+    db.select({ group: t.groupNo, n: count() }).from(t).where(eq(t.year, year)).groupBy(t.groupNo).orderBy(asc(t.groupNo)),
+    db.select({ name: t.university, n: count() }).from(t).where(eq(t.year, year)).groupBy(t.university).orderBy(asc(t.university)),
     db
       .select({ total: count(), universities: sql<number>`count(distinct ${t.university})::int`, top: sql<string | null>`max(${t.score})` })
       .from(t)
-      .where(eq(t.year, ADMISSION_YEAR)),
+      .where(eq(t.year, year)),
   ]);
   return { groups, universities, stats };
 }
-
-

@@ -13,6 +13,7 @@ import {
   ADMISSION_SORTS,
   ADMISSION_YEAR,
   getAdmissionFacets,
+  getAdmissionYears,
   GROUP_HINT,
   GROUP_LABEL,
   searchAdmissionScores,
@@ -21,10 +22,17 @@ import {
 } from "@/lib/queries/admission";
 import { formatNumber } from "@/lib/format";
 
-export const metadata: Metadata = {
-  title: `İxtisas balları ${ADMISSION_YEAR}`,
-  description: `${ADMISSION_YEAR}-ci il qəbul nəticələrinə görə ali məktəblərin ixtisaslar üzrə keçid balları: qrup, universitet və öz balınıza görə axtarış.`,
-};
+type SP = Promise<Record<string, string | string[] | undefined>>;
+
+export async function generateMetadata({ searchParams }: { searchParams: SP }): Promise<Metadata> {
+  const sp = await searchParams;
+  const n = Number.parseInt(one(sp.il, 4) ?? "", 10);
+  const year = Number.isFinite(n) && n >= 2000 && n <= 2100 ? n : ADMISSION_YEAR;
+  return {
+    title: `İxtisas balları ${year}`,
+    description: `${year}-ci il qəbul nəticələrinə görə ali məktəblərin ixtisaslar üzrə keçid balları: qrup, universitet və öz balınıza görə axtarış.`,
+  };
+}
 
 const SORT_LABEL: Record<AdmissionSort, string> = {
   pdf: "DİM nəşrindəki sıra (universitetlər üzrə)",
@@ -33,7 +41,6 @@ const SORT_LABEL: Record<AdmissionSort, string> = {
   ad: "İxtisas adına görə",
   universitet: "Universitetə görə",
 };
-type SP = Promise<Record<string, string | string[] | undefined>>;
 type Row = Awaited<ReturnType<typeof searchAdmissionScores>>["rows"][number];
 
 /** "6/60" (special-ability exams) is shown as "6 / 60"; plain scores are left as published. */
@@ -80,13 +87,19 @@ export default async function AdmissionScoresPage({ searchParams }: { searchPara
   const defaultSort: AdmissionSort = bal !== undefined ? "bal" : "pdf";
   const explicitSort = (ADMISSION_SORTS as readonly string[]).includes(sortRaw) ? (sortRaw as AdmissionSort) : undefined;
   const sort: AdmissionSort = explicitSort ?? defaultSort;
+  const years = await getAdmissionYears();
+  const ilN = Number.parseInt(one(sp.il, 4) ?? "", 10);
+  const fallbackYear = years.includes(ADMISSION_YEAR) ? ADMISSION_YEAR : (years[0] ?? ADMISSION_YEAR);
+  const year = years.includes(ilN) ? ilN : fallbackYear;
+  const base = year === fallbackYear ? "/ixtisas-ballari" : `/ixtisas-ballari?il=${year}`;
   const page = Math.min(500, Math.max(1, Number.parseInt(one(sp.page, 6) ?? "1", 10) || 1));
 
-  const filters: AdmissionFilters = { q, group, lang, university, form, bal, tip, sort, page };
-  const [facets, { rows, total }] = await Promise.all([getAdmissionFacets(), searchAdmissionScores(filters)]);
+  const filters: AdmissionFilters = { year, q, group, lang, university, form, bal, tip, sort, page };
+  const [facets, { rows, total }] = await Promise.all([getAdmissionFacets(year), searchAdmissionScores(filters)]);
   const filtered = Boolean(q || lang || university || form || bal !== undefined);
 
   const params = {
+    il: year === fallbackYear ? undefined : String(year),
     q, qrup: group ? String(group) : undefined, bolme: lang, univ: university, forma: form,
     bal: bal !== undefined ? String(bal) : undefined, tip: bal !== undefined ? tip : undefined, sirala: explicitSort,
   };
@@ -95,22 +108,38 @@ export default async function AdmissionScoresPage({ searchParams }: { searchPara
   return (
     <>
       <PageHeader
-        eyebrow={`Qəbul ${ADMISSION_YEAR}`}
+        eyebrow={`Qəbul ${year}`}
         title="İxtisas balları"
-        intro={`${formatNumber(facets.stats.universities)} ali təhsil müəssisəsində ${formatNumber(facets.stats.total)} ixtisasın ${ADMISSION_YEAR}-ci il keçid balları. Öz balınızı yazın, hansı ixtisaslara çatdığınızı görün.`}
+        intro={`${formatNumber(facets.stats.universities)} ali təhsil müəssisəsində ${formatNumber(facets.stats.total)} ixtisasın ${year}-ci il keçid balları. Öz balınızı yazın, hansı ixtisaslara çatdığınızı görün.`}
       >
+        {years.length > 1 && (
+          <nav aria-label="İl" className="mb-3 flex flex-wrap items-center gap-2">
+            <span className="text-sm text-white/65">İl:</span>
+            {years.map((y) => (
+              <Link
+                key={y}
+                href={y === fallbackYear ? "/ixtisas-ballari" : `/ixtisas-ballari?il=${y}`}
+                aria-current={y === year ? "page" : undefined}
+                className={`rounded-full border px-3 py-1 text-sm font-semibold transition-colors ${y === year ? "border-white bg-white text-slate-900" : "border-white/30 text-white/80 hover:border-white/60"}`}
+              >
+                {y}
+              </Link>
+            ))}
+          </nav>
+        )}
         <FilterChips
           label="Qruplar"
-          allHref="/ixtisas-ballari"
+          allHref={base}
           allLabel="Bütün qruplar"
           active={group ? String(group) : undefined}
-          items={ADMISSION_GROUPS.map((g) => ({ key: String(g), label: `${GROUP_LABEL[g]} · ${formatNumber(counts.get(g) ?? 0)}`, href: `/ixtisas-ballari?qrup=${g}` }))}
+          items={ADMISSION_GROUPS.map((g) => ({ key: String(g), label: `${GROUP_LABEL[g]} · ${formatNumber(counts.get(g) ?? 0)}`, href: `/ixtisas-ballari?${year === fallbackYear ? "" : `il=${year}&`}qrup=${g}` }))}
         />
         {group && <p className="mt-3 text-sm text-white/65">{GROUP_LABEL[group]}: {GROUP_HINT[group]}</p>}
       </PageHeader>
 
       <Container>
         <FilterBar action="/ixtisas-ballari" q={q} placeholder="İxtisas, universitet və ya kod…">
+          {year !== fallbackYear && <input type="hidden" name="il" value={year} />}
           {group && <input type="hidden" name="qrup" value={group} />}
           <select name="univ" defaultValue={university ?? ""} aria-label="Universitet" className={`${selectClass} max-w-64`}>
             <option value="">Bütün universitetlər</option>
@@ -150,7 +179,7 @@ export default async function AdmissionScoresPage({ searchParams }: { searchPara
             {bal !== undefined && <> · balınız <strong className="text-text">{bal}</strong> ilə {tip === "dovlet" ? "dövlət sifarişi" : "ümumi keçid balı"} baxımından çatdıqlarınız</>}
           </span>
           {(filtered || group) && (
-            <Link href="/ixtisas-ballari" className="font-semibold text-accent-ink hover:underline">Filtrləri sıfırla</Link>
+            <Link href={base} className="font-semibold text-accent-ink hover:underline">Filtrləri sıfırla</Link>
           )}
         </p>
 
@@ -238,7 +267,7 @@ export default async function AdmissionScoresPage({ searchParams }: { searchPara
             <li><strong className="text-text">Subbakalavr</strong> sətri ixtisasın altında ayrıca göstərilən subbakalavr qəbulunun balıdır.</li>
           </ul>
           <p className="mt-4 text-xs text-muted">
-            Mənbə: Dövlət İmtahan Mərkəzinin {ADMISSION_YEAR}-ci il qəbul nəticələri nəşri (I, II, III, IV və V qrup). Qərar verməzdən əvvəl rəsmi mənbə olan abiturient.az saytında yoxlayın; keçid balları hər il dəyişir.
+            Mənbə: Dövlət İmtahan Mərkəzinin {year}-ci il qəbul nəticələri nəşri (I, II, III, IV və V qrup). Qərar verməzdən əvvəl rəsmi mənbə olan abiturient.az saytında yoxlayın; keçid balları hər il dəyişir.
           </p>
         </Card>
       </Container>
