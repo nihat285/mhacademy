@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { MessageSquarePlus, Users } from "lucide-react";
-import { deleteChatMessage, startDirect } from "@/app/actions/chat";
+import { deleteChatMessage, openClassChat, startDirect } from "@/app/actions/chat";
 import { ActionButton } from "@/components/admin/action-button";
 import { Composer } from "@/components/chat/composer";
 import { ThreadEffects } from "@/components/chat/thread-effects";
@@ -9,7 +9,7 @@ import { Badge, Card, EmptyState } from "@/components/ui/card";
 import { chatBase } from "@/lib/chat-rules";
 import { cn } from "@/lib/cn";
 import { formatDateTime, ROLE_LABEL } from "@/lib/format";
-import { canModerate, getAccessibleConversation, getThread, listContacts, listConversations } from "@/lib/queries/chat";
+import { canModerate, getAccessibleConversation, getThread, listClassesForChat, listContacts, listConversations } from "@/lib/queries/chat";
 import type { CurrentUser } from "@/lib/session";
 
 type SP = Record<string, string | string[] | undefined>;
@@ -23,7 +23,7 @@ export async function ChatPage({ user, searchParams }: { user: CurrentUser; sear
   const [list, conv] = await Promise.all([listConversations(user), cid && /^[0-9a-f-]{36}$/i.test(cid) ? getAccessibleConversation(user, cid) : Promise.resolve(null)]);
   const thread = conv ? await getThread(user, conv) : [];
   const active = list.find((c) => c.id === conv?.id);
-  const contacts = picking ? await listContacts(user, q || undefined) : [];
+  const [contacts, classes] = picking ? await Promise.all([listContacts(user, q || undefined), listClassesForChat(user, q || undefined)]) : [[], []];
   const showRight = !!conv || picking;
 
   return (
@@ -102,6 +102,25 @@ export async function ChatPage({ user, searchParams }: { user: CurrentUser; sear
                 <input name="q" defaultValue={q} placeholder="Ad axtar…" className="h-10 flex-1 rounded-xl border border-border-strong bg-surface px-3 text-sm focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30" />
                 <button type="submit" className="h-10 rounded-xl bg-brand px-4 text-sm font-semibold text-on-brand hover:opacity-90">Axtar</button>
               </form>
+              {classes.length > 0 && (
+                <div className="mb-4">
+                  <p className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">Bütün sinifə yaz</p>
+                  <p className="mb-2 text-xs text-muted">Mesaj sinifdəki bütün şagirdlərə gedir, bir-bir yazmağa ehtiyac yoxdur.</p>
+                  <ul className="divide-y divide-border rounded-xl border border-border">
+                    {classes.map((c) => (
+                      <li key={c.id}>
+                        <form action={openClassChat.bind(null, c.id)}>
+                          <button type="submit" className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm hover:bg-surface-2">
+                            <span className="flex items-center gap-2 font-semibold"><Users size={15} className="text-accent-ink" /> {c.name}</span>
+                            <Badge>{c.students} şagird</Badge>
+                          </button>
+                        </form>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {classes.length > 0 && <p className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">Fərdi yazışma</p>}
               {contacts.length === 0 ? (
                 <p className="text-sm text-muted">{user.role === "student" ? "Yazışa biləcəyiniz müəllim tapılmadı." : "Heç kim tapılmadı."}</p>
               ) : (

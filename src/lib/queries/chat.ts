@@ -119,3 +119,19 @@ export async function unreadTotal(me: Me): Promise<number> {
       )`);
   return res.rows[0]?.n ?? 0;
 }
+
+/** Classes a teacher (own classes) or admin (all classes) can write to as a whole, with student counts. */
+export async function listClassesForChat(me: Me, q?: string) {
+  if (me.role === "student") return [];
+  const like = q ? `%${q.replace(/[%_\\]/g, "")}%` : undefined;
+  return db
+    .select({
+      id: classGroups.id,
+      name: classGroups.name,
+      students: sql<number>`(select count(*)::int from ${classMembers} cm where cm.class_id = ${classGroups.id})`,
+    })
+    .from(classGroups)
+    .where(and(me.role === "admin" ? undefined : eq(classGroups.teacherId, me.id), like ? ilike(classGroups.name, like) : undefined))
+    .orderBy(asc(classGroups.name))
+    .limit(60);
+}

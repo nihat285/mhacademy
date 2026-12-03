@@ -1,12 +1,12 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import type { ActionState } from "@/components/ui/action-form";
 import { db } from "@/db";
-import { classGroups, notifications, users } from "@/db/schema";
+import { classGroups, classMembers, notifications, users } from "@/db/schema";
 import { chatMessages, conversationReads, conversations } from "@/db/schema-chat";
 import { audit } from "@/lib/audit";
 import { AuthError, assertUser } from "@/lib/auth";
@@ -71,6 +71,20 @@ export async function sendMessage(conversationId: string, _p: ActionState, fd: F
     if (!o || o.status !== "active") return { error: "Bu istifadəçiyə yazmaq mümkün deyil." };
     if (!canDirectMessage(u, o)) return { error: "Bu istifadəçiyə yazmaq mümkün deyil." };
     await db.insert(notifications).values({ userId: o.id, type: "system", title: `${u.name}: yeni mesaj`, body: body.data.slice(0, 120), href: `${chatBase(o.role)}?c=${conv.id}` });
+  }
+  if (conv.kind === "class" && conv.classId && u.role !== "student") {
+    // A teacher/admin message to the whole class notifies every student once: no new notification
+    // while they still have an unread one for this chat, so a burst of messages does not flood them.
+    const href = `${chatBase("student")}?c=${conv.id}`;
+    const members = await db.select({ id: classMembers.studentId }).from(classMembers).where(eq(classMembers.classId, conv.classId));
+    const pending = members.length
+      ? await db.select({ userId: notifications.userId }).from(notifications).where(and(eq(notifications.href, href), isNull(notifications.readAt)))
+      : [];
+    const already = new Set(pending.map((n) => n.userId));
+    const targets = members.filter((m) => !already.has(m.id));
+    if (targets.length) {
+      await db.insert(notifications).values(targets.map((m) => ({ userId: m.id, type: "system", title: `${u.name}: sinif mesajı`, body: body.data.slice(0, 120), href })));
+    }
   }
   const now = new Date();
   await db.insert(chatMessages).values({ conversationId: conv.id, senderId: u.id, body: body.data, createdAt: now });
