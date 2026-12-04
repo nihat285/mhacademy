@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, index, integer, pgTable, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
-import { subjects, users } from "./schema";
+import { boolean, check, index, integer, pgTable, primaryKey, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
+import { classGroups, subjects, users } from "./schema";
 
 /**
  * Standalone study-material library (PDF notes, formula sheets, test collections …) shown on /materiallar.
@@ -23,6 +23,11 @@ export const libraryMaterials = pgTable(
     fileUrl: text("file_url").notNull(),
     mimeType: varchar("mime_type", { length: 100 }).notNull().default("application/pdf"),
     sizeBytes: integer("size_bytes"),
+    /**
+     * true = only the classes in `library_material_classes` (plus the author, the class teachers and admins) can see it.
+     * Kept as its own flag so that deleting the last class never turns a restricted material public by accident.
+     */
+    classOnly: boolean("class_only").notNull().default(false),
     published: boolean("published").notNull().default(true),
     downloads: integer("downloads").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -34,4 +39,14 @@ export const libraryMaterials = pgTable(
     check("library_materials_access_ck", sql`${t.access} in ('public', 'members')`),
     check("library_materials_grade_ck", sql`${t.grade} is null or ${t.grade} between 1 and 11`),
   ],
+);
+
+/** Classes (teacher groups) a restricted material is shown to. */
+export const materialClasses = pgTable(
+  "library_material_classes",
+  {
+    materialId: uuid("material_id").notNull().references(() => libraryMaterials.id, { onDelete: "cascade" }),
+    classId: uuid("class_id").notNull().references(() => classGroups.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.materialId, t.classId] }), index("library_material_classes_class_idx").on(t.classId)],
 );

@@ -11,7 +11,7 @@ import { TableWrap, THead, Td, Th, Tr } from "@/components/ui/table";
 import type { Area } from "@/lib/content/access";
 import { formatDateTime } from "@/lib/format";
 import { ACCESS_LABEL, formatSize, isUuid } from "@/lib/materials/rules";
-import { MaterialError, canManageLibrary, getEditable, listManageMaterials, listSubjectOptions } from "@/lib/materials/service";
+import { MaterialError, canManageLibrary, getEditable, getMaterialClassIds, listClassOptions, listManageMaterials, listSubjectOptions } from "@/lib/materials/service";
 import { getCurrentUser } from "@/lib/session";
 import { MaterialForm } from "./material-form";
 
@@ -39,7 +39,7 @@ export async function MaterialIndex({ area }: { area: Area }) {
         <EmptyState title="Hələ material yoxdur">“Yeni material” ilə ilk PDF-i əlavə edin.</EmptyState>
       ) : (
         <TableWrap>
-          <THead><tr><Th>Başlıq</Th><Th>Fənn</Th><Th>Sinif</Th><Th>Giriş</Th><Th>Yükləmə</Th><Th>Tarix</Th></tr></THead>
+          <THead><tr><Th>Başlıq</Th><Th>Fənn</Th><Th>Sinif</Th><Th>Kimə</Th><Th>Giriş</Th><Th>Yükləmə</Th><Th>Tarix</Th></tr></THead>
           <tbody>
             {rows.map((r) => (
               <Tr key={r.id}>
@@ -50,6 +50,9 @@ export async function MaterialIndex({ area }: { area: Area }) {
                 </Td>
                 <Td>{r.subjectName}</Td>
                 <Td>{r.grade ? `${r.grade}-ci` : "Hamısı"}</Td>
+                <Td className="max-w-48">
+                  {r.classOnly ? (r.classNames.length ? <span className="text-sm">{r.classNames.join(", ")}</span> : <Badge tone="warning">Sinif yoxdur (gizli)</Badge>) : <span className="text-muted">Hamı</span>}
+                </Td>
                 <Td>{ACCESS_LABEL[r.access as keyof typeof ACCESS_LABEL] ?? r.access}</Td>
                 <Td>{r.downloads}</Td>
                 <Td className="whitespace-nowrap">{formatDateTime(r.createdAt)}</Td>
@@ -65,12 +68,12 @@ export async function MaterialIndex({ area }: { area: Area }) {
 export async function MaterialNew({ area }: { area: Area }) {
   const user = await staffUser();
   if (!canManageLibrary(user)) return NO_PERM;
-  const subjects = await listSubjectOptions();
+  const [subjects, classes] = await Promise.all([listSubjectOptions(), listClassOptions(user)]);
   return (
     <>
       <Link href={`/${area}/materiallar`} className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-text"><ArrowLeft size={16} /> Materiallar</Link>
       <PageHeader title="Yeni material" intro="PDF yüklənir və dərhal saytdakı “Materiallar” bölməsində görünür (gizlətməsəniz)." />
-      <Card><div className="p-5"><MaterialForm area={area} subjects={subjects} /></div></Card>
+      <Card><div className="p-5"><MaterialForm area={area} subjects={subjects} classes={classes} /></div></Card>
     </>
   );
 }
@@ -86,7 +89,7 @@ export async function MaterialEdit({ area, id }: { area: Area; id: string }) {
     if (e instanceof MaterialError) notFound();
     throw e;
   }
-  const subjects = await listSubjectOptions();
+  const [subjects, classes, selectedClassIds] = await Promise.all([listSubjectOptions(), listClassOptions(user), getMaterialClassIds(m.id)]);
   return (
     <>
       <Link href={`/${area}/materiallar`} className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-muted hover:text-text"><ArrowLeft size={16} /> Materiallar</Link>
@@ -95,7 +98,7 @@ export async function MaterialEdit({ area, id }: { area: Area; id: string }) {
         <Card>
           <CardHeader title="Material məlumatları" />
           <div className="p-5">
-            <MaterialForm area={area} subjects={subjects} values={{ id: m.id, title: m.title, subjectId: m.subjectId, description: m.description ?? "", grade: m.grade, access: m.access, published: m.published, sizeBytes: m.sizeBytes }} />
+            <MaterialForm area={area} subjects={subjects} classes={classes} selectedClassIds={selectedClassIds} values={{ id: m.id, title: m.title, subjectId: m.subjectId, description: m.description ?? "", grade: m.grade, access: m.access, published: m.published, sizeBytes: m.sizeBytes }} />
           </div>
         </Card>
         <Card>

@@ -16,6 +16,13 @@ export interface MaterialInput {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (v: string) => UUID.test(v);
 
+/** Class ids from a form: only valid uuids, no duplicates, at most 50. */
+export function cleanClassIds(raw: unknown[]): string[] {
+  const out = new Set<string>();
+  for (const v of raw) if (typeof v === "string" && isUuid(v.trim())) out.add(v.trim().toLowerCase());
+  return [...out].slice(0, 50);
+}
+
 export function validateMaterial(raw: { title: string; subjectId: string; description: string; grade: string; access: string; published: boolean; hasFile: boolean }):
   { ok: true; data: MaterialInput } | { ok: false; fieldErrors: Record<string, string> } {
   const e: Record<string, string> = {};

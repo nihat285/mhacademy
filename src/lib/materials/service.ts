@@ -1,7 +1,7 @@
-import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { libraryMaterials } from "@/db/material-schema";
-import { subjects } from "@/db/schema";
+import { libraryMaterials, materialClasses } from "@/db/material-schema";
+import { classGroups, classMembers, subjects, users } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { can, type Actor } from "@/lib/permissions";
 import { escapeLike, type MaterialInput } from "./rules";
@@ -13,6 +13,7 @@ export class MaterialError extends Error {
 }
 
 type Who = Pick<Actor, "id" | "role" | "permissions">;
+export type Viewer = { id: string; role: string } | null;
 type Row = typeof libraryMaterials.$inferSelect;
 
 /** Admin: everything. Teacher: needs "lessons.manage" and only their own materials. */
@@ -27,11 +28,29 @@ async function loadEditable(actor: Who, id: string): Promise<Row> {
 
 export const PAGE_SIZE = 60;
 
+/**
+ * Who sees a material. Open materials: everyone. Class-only materials: admins, the author, teachers of the selected
+ * classes and students who are members of one of them. Guests never see class-only materials.
+ */
+function visibleTo(viewer: Viewer): SQL {
+  const open = eq(libraryMaterials.classOnly, false);
+  if (!viewer) return open;
+  if (viewer.role === "admin") return sql`true`;
+  const linked = (cond: SQL) => sql`exists (select 1 from ${materialClasses} where ${materialClasses.materialId} = ${libraryMaterials.id} and ${cond})`;
+  const asStudent = linked(sql`${materialClasses.classId} in (select ${classMembers.classId} from ${classMembers} where ${classMembers.studentId} = ${viewer.id})`);
+  const asTeacher: SQL[] =
+    viewer.role === "teacher"
+      ? [eq(libraryMaterials.authorId, viewer.id), linked(sql`${materialClasses.classId} in (select ${classGroups.id} from ${classGroups} where ${classGroups.teacherId} = ${viewer.id})`)]
+      : [];
+  return or(open, asStudent, ...asTeacher) as SQL;
+}
+
 /** Public list. The file url is deliberately NOT selected: it never reaches the browser. */
-export async function listPublicMaterials(f: { subjectId?: string; grade?: number; q?: string }) {
+export async function listPublicMaterials(f: { subjectId?: string; grade?: number; q?: string }, viewer: Viewer = null) {
   const q = f.q?.trim().slice(0, 80);
   const where = and(
     eq(libraryMaterials.published, true),
+    visibleTo(viewer),
     f.subjectId ? eq(libraryMaterials.subjectId, f.subjectId) : undefined,
     // A material for "all grades" (null) matches every grade filter.
     f.grade ? or(eq(libraryMaterials.grade, f.grade), sql`${libraryMaterials.grade} is null`) : undefined,
@@ -54,14 +73,19 @@ export async function listSubjectOptions() {
   return db.select({ id: subjects.id, name: subjects.name }).from(subjects).orderBy(subjects.sortOrder, subjects.name);
 }
 
-/** For the download route: the stored file url and access type of a published material. */
-export async function getForDownload(id: string) {
+/** For the download route. "login": class-only material and no signed-in user; "missing": not found or not for this user. */
+export async function getForDownload(id: string, viewer: Viewer = null) {
   const [r] = await db
-    .select({ id: libraryMaterials.id, fileUrl: libraryMaterials.fileUrl, access: libraryMaterials.access })
+    .select({ id: libraryMaterials.id, fileUrl: libraryMaterials.fileUrl, access: libraryMaterials.access, classOnly: libraryMaterials.classOnly })
     .from(libraryMaterials)
     .where(and(eq(libraryMaterials.id, id), eq(libraryMaterials.published, true)))
     .limit(1);
-  return r ?? null;
+  if (!r) return { status: "missing" as const };
+  if (r.classOnly && !viewer) return { status: "login" as const };
+  const [ok] = await db.select({ id: libraryMaterials.id }).from(libraryMaterials).where(and(eq(libraryMaterials.id, id), visibleTo(viewer))).limit(1);
+  if (!ok) return { status: "missing" as const };
+  // Class-only materials are for signed-in class members, so the public/members switch does not apply to them.
+  return { status: "ok" as const, id: r.id, fileUrl: r.fileUrl, access: r.classOnly ? "members" : r.access };
 }
 
 export async function countDownload(id: string) {
@@ -70,27 +94,70 @@ export async function countDownload(id: string) {
 
 export async function listManageMaterials(actor: Who) {
   if (!canManageLibrary(actor)) throw new MaterialError("forbidden", "Bu əməliyyat üçün icazəniz yoxdur.");
-  return db
+  const rows = await db
     .select({
       id: libraryMaterials.id, title: libraryMaterials.title, grade: libraryMaterials.grade, access: libraryMaterials.access,
       published: libraryMaterials.published, downloads: libraryMaterials.downloads, sizeBytes: libraryMaterials.sizeBytes,
-      subjectName: subjects.name, createdAt: libraryMaterials.createdAt,
+      classOnly: libraryMaterials.classOnly, subjectName: subjects.name, createdAt: libraryMaterials.createdAt,
     })
     .from(libraryMaterials)
     .innerJoin(subjects, eq(subjects.id, libraryMaterials.subjectId))
     .where(actor.role === "admin" ? undefined : eq(libraryMaterials.authorId, actor.id))
     .orderBy(desc(libraryMaterials.createdAt))
     .limit(300);
+  const classes = rows.length
+    ? await db
+        .select({ materialId: materialClasses.materialId, name: classGroups.name })
+        .from(materialClasses)
+        .innerJoin(classGroups, eq(classGroups.id, materialClasses.classId))
+        .where(inArray(materialClasses.materialId, rows.map((r) => r.id)))
+        .orderBy(classGroups.name)
+    : [];
+  const names = new Map<string, string[]>();
+  for (const c of classes) names.set(c.materialId, [...(names.get(c.materialId) ?? []), c.name]);
+  return rows.map((r) => ({ ...r, classNames: names.get(r.id) ?? [] }));
 }
 
-export async function createMaterial(actor: Who, data: MaterialInput, file: { url: string; size: number | null }): Promise<string> {
+export interface ClassOption { id: string; name: string; grade: number | null; teacherName: string }
+
+/** Classes the actor may pick: a teacher's own groups, or every group for an admin. */
+export async function listClassOptions(actor: Who): Promise<ClassOption[]> {
   if (!canManageLibrary(actor)) throw new MaterialError("forbidden", "Bu əməliyyat üçün icazəniz yoxdur.");
-  const [row] = await db
-    .insert(libraryMaterials)
-    .values({ ...data, authorId: actor.id, fileUrl: file.url, sizeBytes: file.size })
-    .returning({ id: libraryMaterials.id });
-  await audit(actor.id, "material.create", "library_material", row.id);
-  return row.id;
+  return db
+    .select({ id: classGroups.id, name: classGroups.name, grade: classGroups.grade, teacherName: users.name })
+    .from(classGroups)
+    .innerJoin(users, eq(users.id, classGroups.teacherId))
+    .where(actor.role === "admin" ? undefined : eq(classGroups.teacherId, actor.id))
+    .orderBy(classGroups.grade, classGroups.name)
+    .limit(500);
+}
+
+export async function getMaterialClassIds(id: string): Promise<string[]> {
+  const rows = await db.select({ classId: materialClasses.classId }).from(materialClasses).where(eq(materialClasses.materialId, id));
+  return rows.map((r) => r.classId);
+}
+
+/** Every requested class must exist, and a teacher may only pick their own. */
+async function checkClasses(actor: Who, ids: string[]) {
+  if (!ids.length) return;
+  const rows = await db.select({ id: classGroups.id, teacherId: classGroups.teacherId }).from(classGroups).where(inArray(classGroups.id, ids));
+  if (rows.length !== ids.length) throw new MaterialError("not_found", "Seçilmiş siniflərdən biri tapılmadı.");
+  if (actor.role !== "admin" && rows.some((r) => r.teacherId !== actor.id)) throw new MaterialError("forbidden", "Yalnız öz siniflərinizi seçə bilərsiniz.");
+}
+
+export async function createMaterial(actor: Who, data: MaterialInput, file: { url: string; size: number | null }, classIds: string[] = []): Promise<string> {
+  if (!canManageLibrary(actor)) throw new MaterialError("forbidden", "Bu əməliyyat üçün icazəniz yoxdur.");
+  await checkClasses(actor, classIds);
+  const id = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(libraryMaterials)
+      .values({ ...data, authorId: actor.id, fileUrl: file.url, sizeBytes: file.size, classOnly: classIds.length > 0 })
+      .returning({ id: libraryMaterials.id });
+    if (classIds.length) await tx.insert(materialClasses).values(classIds.map((classId) => ({ materialId: row.id, classId })));
+    return row.id;
+  });
+  await audit(actor.id, "material.create", "library_material", id);
+  return id;
 }
 
 export async function getEditable(actor: Who, id: string) {
@@ -98,12 +165,24 @@ export async function getEditable(actor: Who, id: string) {
 }
 
 /** Returns the old file url when the file was replaced, so the caller can delete it from storage. */
-export async function updateMaterial(actor: Who, id: string, data: MaterialInput, file?: { url: string; size: number | null }): Promise<string | null> {
+export async function updateMaterial(actor: Who, id: string, data: MaterialInput, file?: { url: string; size: number | null }, classIds: string[] = []): Promise<string | null> {
   const old = await loadEditable(actor, id);
-  await db
-    .update(libraryMaterials)
-    .set({ ...data, ...(file ? { fileUrl: file.url, sizeBytes: file.size } : {}), updatedAt: new Date() })
-    .where(eq(libraryMaterials.id, id));
+  await checkClasses(actor, classIds);
+  let finalIds = classIds;
+  if (actor.role !== "admin") {
+    // A teacher only sees their own classes in the form, so links to someone else's class (set by an admin) must survive the save.
+    const own = new Set((await db.select({ id: classGroups.id }).from(classGroups).where(eq(classGroups.teacherId, actor.id))).map((r) => r.id));
+    const kept = (await getMaterialClassIds(id)).filter((c) => !own.has(c));
+    finalIds = [...new Set([...classIds, ...kept])];
+  }
+  await db.transaction(async (tx) => {
+    await tx
+      .update(libraryMaterials)
+      .set({ ...data, ...(file ? { fileUrl: file.url, sizeBytes: file.size } : {}), classOnly: finalIds.length > 0, updatedAt: new Date() })
+      .where(eq(libraryMaterials.id, id));
+    await tx.delete(materialClasses).where(eq(materialClasses.materialId, id));
+    if (finalIds.length) await tx.insert(materialClasses).values(finalIds.map((classId) => ({ materialId: id, classId })));
+  });
   await audit(actor.id, "material.update", "library_material", id);
   return file && file.url !== old.fileUrl ? old.fileUrl : null;
 }

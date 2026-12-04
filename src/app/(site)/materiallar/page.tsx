@@ -20,7 +20,8 @@ export default async function MaterialsPage({ searchParams }: { searchParams: Pr
   const gradeN = Number(sp.sinif);
   const grade = Number.isInteger(gradeN) && gradeN >= 1 && gradeN <= 11 ? gradeN : undefined;
   const q = (sp.q ?? "").trim().slice(0, 80);
-  const [items, subjects, user] = await Promise.all([listPublicMaterials({ subjectId, grade, q }), listSubjectOptions(), getCurrentUser()]);
+  const user = await getCurrentUser();
+  const [items, subjects] = await Promise.all([listPublicMaterials({ subjectId, grade, q }, user ? { id: user.id, role: user.role } : null), listSubjectOptions()]);
   const filtered = !!(subjectId || grade || q);
   return (
     <>

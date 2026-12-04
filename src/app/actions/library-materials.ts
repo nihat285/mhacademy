@@ -6,11 +6,12 @@ import { redirect } from "next/navigation";
 import { assertPermission } from "@/lib/auth";
 import { run } from "@/lib/content/action-utils";
 import { MaterialError, createMaterial, deleteMaterial, updateMaterial } from "@/lib/materials/service";
-import { isBlobPdfUrl, isUuid, sizeFromContentRange, validateMaterial } from "@/lib/materials/rules";
+import { cleanClassIds, isBlobPdfUrl, isUuid, sizeFromContentRange, validateMaterial } from "@/lib/materials/rules";
 import type { ActionState } from "@/components/ui/action-form";
 
 const areaOf = (v: unknown) => (v === "idare" ? "idare" : "muellim");
 const text = (fd: FormData, k: string) => String(fd.get(k) ?? "");
+const classIdsOf = (fd: FormData) => cleanClassIds(fd.getAll("classIds"));
 const values = (fd: FormData) => Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string").map(([k, v]) => [k, String(v)]));
 
 /**
@@ -66,7 +67,7 @@ export async function createMaterialAction(_: ActionState, fd: FormData): Promis
     const checked = await verifyPdf(fileUrl);
     if (!checked) return { fieldErrors: { file: "Yüklənən fayl PDF deyil və ya tapılmadı. Yenidən yükləyin." }, values: values(fd) };
     try {
-      id = await createMaterial(user, v.data, { url: fileUrl, size: checked.size });
+      id = await createMaterial(user, v.data, { url: fileUrl, size: checked.size }, classIdsOf(fd));
     } catch (e) {
       return fail(e, fd);
     }
@@ -93,7 +94,7 @@ export async function updateMaterialAction(_: ActionState, fd: FormData): Promis
       file = { url: newUrl, size: checked.size };
     }
     try {
-      const oldUrl = await updateMaterial(user, id, v.data, file);
+      const oldUrl = await updateMaterial(user, id, v.data, file, classIdsOf(fd));
       await removeFile(oldUrl);
     } catch (e) {
       return fail(e, fd);

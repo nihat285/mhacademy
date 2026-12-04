@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canDownload, escapeLike, formatSize, isBlobPdfUrl, sizeFromContentRange, validateMaterial } from "./rules";
+import { canDownload, cleanClassIds, escapeLike, formatSize, isBlobPdfUrl, sizeFromContentRange, validateMaterial } from "./rules";
 
 const SUBJECT = "6f1c2c1e-3b1a-4c1e-8f1a-0a1b2c3d4e5f";
 const base = { title: "Riyaziyyat düsturları", subjectId: SUBJECT, description: "", grade: "", access: "public", published: true, hasFile: true };
@@ -52,5 +52,17 @@ describe("helpers", () => {
     expect(escapeLike("100%_a\\b")).toBe("100\\%\\_a\\\\b");
     expect(sizeFromContentRange("bytes 0-31/12345")).toBe(12345);
     expect(sizeFromContentRange(null)).toBeNull();
+  });
+});
+
+describe("cleanClassIds", () => {
+  const A = "6f1c2c1e-3b1a-4c1e-8f1a-0a1b2c3d4e5f";
+  it("keeps valid uuids once and drops everything else", () => {
+    expect(cleanClassIds([A, A.toUpperCase(), " " + A + " ", "x", 5, null, "' or 1=1 --"])).toEqual([A]);
+    expect(cleanClassIds([])).toEqual([]);
+  });
+  it("caps the list", () => {
+    const many = Array.from({ length: 80 }, (_, i) => `6f1c2c1e-3b1a-4c1e-8f1a-${String(i).padStart(12, "0")}`);
+    expect(cleanClassIds(many)).toHaveLength(50);
   });
 });
