@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseQuestionsFromText } from "./question-import";
+import { parseExamFromText, parseQuestionsFromText } from "./question-import";
 
 describe("parseQuestionsFromText", () => {
   it("parses options on separate lines with an answer key at the end", () => {
@@ -57,5 +57,59 @@ A) 1 B) 2`);
     const r = parseQuestionsFromText("salam dünya");
     expect(r.questions).toEqual([]);
     expect(r.notes[0]).toMatch(/Sual tapılmadı/);
+  });
+});
+
+describe("parseExamFromText", () => {
+  it("groups questions under a reading-text heading, with a title and declared range", () => {
+    const r = parseExamFromText(`Mətni oxuyun və 1-2-ci sualları cavablandırın. (Lake Goygol)
+Göygöl Azərbaycanın ən gözəl göllərindən biridir.
+Güclü zəlzələdən sonra yaranıb.
+1. Mətn nədən bəhs edir?
+A) Göygöl B) Bakı C) Xəzər
+2. Göl necə yaranıb?
+A) Zəlzələdən B) Yağışdan C) Çaydan
+
+Cavablar: 1-A 2-A`);
+    expect(r.groups).toHaveLength(1);
+    expect(r.groups[0]).toMatchObject({ kind: "text", title: "Lake Goygol", declaredRange: [1, 2] });
+    expect(r.groups[0].body).toBe("Göygöl Azərbaycanın ən gözəl göllərindən biridir.\nGüclü zəlzələdən sonra yaranıb.");
+    expect(r.questions).toHaveLength(2);
+    expect(r.questions.every((q) => q.groupKey === r.groups[0].key)).toBe(true);
+    expect(r.notes).toEqual([]);
+  });
+
+  it("keeps a listening group's text as a hidden transcript and flags it", () => {
+    const r = parseExamFromText(`Mətni dinləyin və 1-1-ci sualları cavablandırın. (Dialogue)
+Hello, how are you today?
+I am fine, thank you.
+1. Speaker is...
+A) sad B) fine C) angry
+Cavab: B`);
+    expect(r.groups[0]).toMatchObject({ kind: "listening", title: "Dialogue" });
+    expect(r.groups[0].body).toBe("Hello, how are you today?\nI am fine, thank you.");
+    expect(r.notes.some((n) => n.includes("gizli transkript"))).toBe(true);
+  });
+
+  it("leaves a question before any heading ungrouped", () => {
+    const r = parseExamFromText(`1. Tək sual
+A) x B) y
+Cavab: A
+Mətni oxuyun və 2-2-ci sualları cavablandırın.
+Mətn parçası.
+2. Mətnlə bağlı sual
+A) x B) y
+Cavab: B`);
+    expect(r.questions[0].groupKey).toBeNull();
+    expect(r.questions[1].groupKey).toBe(r.groups[0].key);
+  });
+
+  it("flags a mismatch between the declared range and the questions actually found", () => {
+    const r = parseExamFromText(`Mətni oxuyun və 1-4-cü sualları cavablandırın.
+Qısa mətn.
+1. Sual
+A) x B) y
+Cavab: A`);
+    expect(r.notes.some((n) => n.includes("1–4") && n.includes("4 sual") && n.includes("1 sual tapıldı"))).toBe(true);
   });
 });

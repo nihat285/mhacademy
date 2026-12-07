@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ClipboardList, Plus } from "lucide-react";
+import { ClipboardList, FileUp, Plus } from "lucide-react";
 import { deleteExam } from "@/app/actions/teacher";
 import { PageHeader } from "@/components/panel/shell";
 import { NoAccess } from "@/components/teacher/no-access";
@@ -23,7 +23,7 @@ export default async function TeacherExams() {
   const rows = await listExams(user);
   return (
     <>
-      <PageHeader title="Sınaqlar" actions={<LinkButton href="/muellim/sinaqlar/yeni"><Plus size={16} /> Yeni sınaq</LinkButton>} />
+      <PageHeader title="Sınaqlar" actions={<><LinkButton href="/muellim/sinaqlar/pdf-ile" variant="outline"><FileUp size={16} /> PDF-dən sınaq yarat</LinkButton><LinkButton href="/muellim/sinaqlar/yeni"><Plus size={16} /> Yeni sınaq</LinkButton></>} />
       {rows.length === 0 ? (
         <EmptyState icon={<ClipboardList size={28} />} title="Hələ sınaq yoxdur" action={<LinkButton href="/muellim/sinaqlar/yeni">İlk sınağı yarat</LinkButton>}>
           Sual bankından suallar seçib sınaq qurun.
