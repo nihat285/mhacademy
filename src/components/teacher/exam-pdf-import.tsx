@@ -10,6 +10,8 @@ import type { DraftPassageGroup, DraftQuestion, ExamImportResult } from "@/lib/q
 
 interface Draft extends DraftQuestion {
   key: number;
+  /** This question's own score as typed. "" = use the exam-wide default. */
+  points: string;
 }
 interface Group extends DraftPassageGroup {
   audioUrl: string | null;
@@ -20,33 +22,16 @@ interface Group extends DraftPassageGroup {
 const LETTERS = ["A", "B", "C", "D", "E"];
 const field = "w-full rounded-xl border border-border-strong bg-surface px-3 text-sm text-text focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30";
 const valid = (d: Draft) => d.text.trim().length >= 5 && d.options.length >= 2 && d.options.every((o) => o.trim()) && d.correct !== null && d.correct < d.options.length;
+/** "" → null (use the default), a valid score → number, anything else → NaN. */
+const parsePts = (s: string): number | null => {
+  const t = s.trim().replace(",", ".");
+  if (t === "") return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0.25 && n <= 100 ? n : Number.NaN;
+};
+const AUDIO_EXT: Record<string, string> = { mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg" };
 
-/** Uploads straight to Vercel Blob when it's configured (prod), otherwise through our own upload route (dev) — same split as the single-passage editor's AudioField. */
-async function uploadAudio(file: File, useBlob: boolean): Promise<{ url: string } | { error: string }> {
-  if (file.size > 25 * 1024 * 1024) return { error: "Fayl 25 MB limitini aşır." };
-  if (useBlob) {
-    const ext = /\.(mp3|ogg|wav|m4a)$/i.exec(file.name)?.[1]?.toLowerCase();
-    if (!ext) return { error: "Yalnız MP3, M4A, OGG və ya WAV faylları qəbul olunur." };
-    try {
-      const blob = await upload(`passage-audio/${Date.now()}.${ext}`, file, { access: "public", handleUploadUrl: "/api/passages/audio", multipart: file.size > 10 * 1024 * 1024 });
-      return { url: blob.url };
-    } catch (e) {
-      return { error: e instanceof Error && e.message && !/fetch|network/i.test(e.message) ? e.message : "Yükləmə alınmadı. Faylın növünü yoxlayıb yenidən cəhd edin." };
-    }
-  }
-  const fd = new FormData();
-  fd.set("file", file);
-  try {
-    const res = await fetch("/api/passages/audio", { method: "POST", body: fd });
-    const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
-    if (!res.ok || !data.url) return { error: data.error ?? "Fayl yüklənmədi." };
-    return { url: data.url };
-  } catch {
-    return { error: "Yükləmə alınmadı. Bir az sonra yenidən cəhd edin." };
-  }
-}
-
-export function ExamPdfImport({ subjects, useBlob }: { subjects: { id: string; name: string }[]; useBlob: boolean }) {
+export function ExamPdfImport({ subjects }: { subjects: { id: string; name: string }[] }) {
   const [subjectId, setSubjectId] = useState(subjects[0]?.id ?? "");
   const [title, setTitle] = useState("");
   const [difficulty, setDifficulty] = useState<"easy" | "medium" | "hard">("medium");
@@ -63,7 +48,7 @@ export function ExamPdfImport({ subjects, useBlob }: { subjects: { id: string; n
 
   const load = (r: ExamImportResult | { error: string }) => {
     if ("error" in r) return setError(r.error);
-    setDrafts(r.questions.map((q) => ({ ...q, key: seq.current++ })));
+    setDrafts(r.questions.map((q) => ({ ...q, key: seq.current++, points: "" })));
     setGroups(r.groups.map((g) => ({ ...g, audioUrl: null, audioBusy: false, audioError: "" })));
     setNotes(r.notes);
   };
@@ -97,9 +82,24 @@ export function ExamPdfImport({ subjects, useBlob }: { subjects: { id: string; n
 
   async function onAudio(groupKey: number, file: File | undefined) {
     if (!file) return;
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const contentType = AUDIO_EXT[ext];
+    if (!contentType) {
+      setGroups((gs) => gs.map((g) => (g.key === groupKey ? { ...g, audioError: "Yalnız MP3, M4A və ya OGG qəbul olunur." } : g)));
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      setGroups((gs) => gs.map((g) => (g.key === groupKey ? { ...g, audioError: "Audio 15 MB-dan böyük ola bilməz." } : g)));
+      return;
+    }
     setGroups((gs) => gs.map((g) => (g.key === groupKey ? { ...g, audioBusy: true, audioError: "" } : g)));
-    const r = await uploadAudio(file, useBlob);
-    setGroups((gs) => gs.map((g) => (g.key === groupKey ? ("error" in r ? { ...g, audioBusy: false, audioError: r.error } : { ...g, audioBusy: false, audioUrl: r.url }) : g)));
+    try {
+      const blob = await upload(`audio/${Date.now()}-${groupKey}.${ext}`, file, { access: "public", handleUploadUrl: "/api/materials/upload", contentType });
+      setGroups((gs) => gs.map((g) => (g.key === groupKey ? { ...g, audioUrl: blob.url, audioBusy: false } : g)));
+    } catch (e) {
+      const msg = e instanceof Error && e.message ? `Yükləmə alınmadı: ${e.message}` : "Yükləmə alınmadı. Bir az sonra yenidən yoxlayın.";
+      setGroups((gs) => gs.map((g) => (g.key === groupKey ? { ...g, audioBusy: false, audioError: msg } : g)));
+    }
   }
 
   const patch = (key: number, fn: (d: Draft) => Draft) => setDrafts((ds) => ds.map((d) => (d.key === key ? fn(d) : d)));
@@ -109,13 +109,21 @@ export function ExamPdfImport({ subjects, useBlob }: { subjects: { id: string; n
     setDrafts((ds) => ds.map((d) => (d.groupKey === key ? { ...d, groupKey: null } : d)));
   };
   const good = drafts.filter(valid);
+  const defaultPts = Number(points.replace(",", ".")) || 1;
+  const totalPts = good.reduce((sum, d) => {
+    const p = parsePts(d.points);
+    return sum + (p === null || Number.isNaN(p) ? defaultPts : p);
+  }, 0);
+  const customCount = good.filter((d) => parsePts(d.points) !== null).length;
 
   async function save() {
     setError("");
     if (!title.trim()) return setError("Sınağın başlığını yazın.");
-    const emptyGroup = groups.find((g) => (g.kind === "text" ? !(g.body ?? "").trim() : !g.audioUrl));
-    if (emptyGroup) return setError(emptyGroup.kind === "text" ? `"${emptyGroup.title}" üçün mətn yazın.` : `"${emptyGroup.title}" üçün audio yükləyin.`);
+    const shortText = groups.find((g) => g.kind === "text" && (g.body ?? "").trim().length < 20);
+    if (shortText) return setError(`"${shortText.title}" mətni çox qısadır (ən azı 20 simvol).`);
     if (good.length === 0) return setError("Ən azı bir tamamlanmış sual lazımdır.");
+    const badPts = good.find((d) => Number.isNaN(parsePts(d.points)));
+    if (badPts) return setError(`Sual ${drafts.indexOf(badPts) + 1}: bal 0.25 ilə 100 arasında rəqəm olmalıdır (boş qoysanız, ${defaultPts} yazılacaq).`);
     setBusy("save");
     try {
       const r = await createExamFromImport({
@@ -125,7 +133,7 @@ export function ExamPdfImport({ subjects, useBlob }: { subjects: { id: string; n
         points: Number(points.replace(",", ".")) || 1,
         durationMin: Number(durationMin) || 40,
         groups: groups.map((g) => ({ key: g.key, kind: g.kind, title: g.title.trim() || (g.kind === "listening" ? "Dinləmə" : "Mətn"), body: g.body ?? "", audioUrl: g.audioUrl })),
-        items: good.map((d) => ({ groupKey: d.groupKey, text: d.text.trim(), options: d.options.map((o) => o.trim()), correct: d.correct as number })),
+        items: good.map((d) => ({ groupKey: d.groupKey, text: d.text.trim(), options: d.options.map((o) => o.trim()), correct: d.correct as number, points: parsePts(d.points) })),
       });
       if (r && "error" in r) setError(r.error);
     } finally {
@@ -139,6 +147,15 @@ export function ExamPdfImport({ subjects, useBlob }: { subjects: { id: string; n
         <span className="text-sm font-bold text-muted">Sual {qi + 1}{!valid(d) && <span className="ml-2 font-semibold text-warning">natamam, idxal olunmayacaq</span>}</span>
         <button type="button" onClick={() => setDrafts((ds) => ds.filter((x) => x.key !== d.key))} className="text-sm font-semibold text-danger hover:underline">Sil</button>
       </div>
+      <label className="mt-2 flex flex-wrap items-center gap-2 text-sm font-semibold">
+        Bal
+        <input
+          aria-label={`Sual ${qi + 1} balı`} value={d.points} inputMode="decimal" placeholder={String(defaultPts)}
+          onChange={(e) => patch(d.key, (x) => ({ ...x, points: e.target.value }))}
+          className={cn(field, "h-9 w-24", Number.isNaN(parsePts(d.points)) && "border-danger")}
+        />
+        <span className="text-xs font-normal text-muted">{d.points.trim() === "" ? `boş = ümumi bal (${defaultPts})` : Number.isNaN(parsePts(d.points)) ? "0.25 ilə 100 arası olmalıdır" : "bu sual üçün xüsusi bal"}</span>
+      </label>
       <textarea aria-label={`Sual ${qi + 1} mətni`} value={d.text} onChange={(e) => patch(d.key, (x) => ({ ...x, text: e.target.value }))} rows={2} className={cn(field, "mt-2 py-2")} />
       <div className="mt-3 grid gap-2">
         {d.options.map((o, oi) => (
@@ -166,7 +183,7 @@ export function ExamPdfImport({ subjects, useBlob }: { subjects: { id: string; n
         </div>
         <label className="mt-3 block text-sm font-semibold">
           Ad
-          <input value={g.title} onChange={(e) => patchGroup(g.key, (x) => ({ ...x, title: e.target.value }))} maxLength={160} className={cn(field, "mt-1.5 h-10")} />
+          <input value={g.title} onChange={(e) => patchGroup(g.key, (x) => ({ ...x, title: e.target.value }))} className={cn(field, "mt-1.5 h-10")} />
         </label>
         {g.kind === "text" ? (
           <label className="mt-3 block text-sm font-semibold">
@@ -183,17 +200,13 @@ export function ExamPdfImport({ subjects, useBlob }: { subjects: { id: string; n
               </div>
             ) : (
               <>
-                <input type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,.mp3,.m4a,.ogg,.wav" disabled={g.audioBusy} onChange={(e) => onAudio(g.key, e.target.files?.[0])} className="mt-1.5 block w-full text-sm file:mr-3 file:rounded-xl file:border-0 file:bg-accent file:px-4 file:py-2 file:font-semibold file:text-on-accent" />
-                <p className="mt-1 text-xs text-muted">MP3, M4A, OGG və ya WAV, ən çox 25 MB. Audio olmadan bu bölmə yadda saxlanmayacaq.</p>
+                <input type="file" accept="audio/mpeg,audio/mp4,audio/ogg,.mp3,.m4a,.ogg" disabled={g.audioBusy} onChange={(e) => onAudio(g.key, e.target.files?.[0])} className="mt-1.5 block w-full text-sm file:mr-3 file:rounded-xl file:border-0 file:bg-accent file:px-4 file:py-2 file:font-semibold file:text-on-accent" />
+                <p className="mt-1 text-xs text-muted">İndi yükləyin, ya da sınaq yaradıldıqdan sonra “Mətn və dinləmə” bölməsindən əlavə edin. MP3, M4A və ya OGG, ən çox 15 MB.</p>
               </>
             )}
             {g.audioBusy && <p className="mt-1 text-sm text-muted" role="status">Audio yüklənir…</p>}
             {g.audioError && <p className="mt-1 text-sm text-danger">{g.audioError}</p>}
-            <label className="mt-3 block text-sm font-semibold">
-              Transkript (könüllü)
-              <textarea value={g.body ?? ""} onChange={(e) => patchGroup(g.key, (x) => ({ ...x, body: e.target.value }))} rows={4} className={cn(field, "mt-1.5 py-2")} />
-              <span className="mt-1 block text-xs font-normal text-muted">Audionun mətni. Sınaq zamanı göstərilmir, yalnız nəticələr açıldıqdan sonra.</span>
-            </label>
+            {g.body && <p className="mt-2 text-xs text-muted">Başlıqdan sonra tapılan mətn gizli transkript kimi saxlanılacaq (sınaq zamanı göstərilmir).</p>}
           </div>
         )}
         {own.length === 0 && <p className="mt-3 text-sm font-semibold text-warning">Bu bölməyə heç bir sual bağlı deyil.</p>}
@@ -226,7 +239,7 @@ export function ExamPdfImport({ subjects, useBlob }: { subjects: { id: string; n
           </select>
         </label>
         <label className="block text-sm font-semibold">
-          Hər sualın balı
+          Hər sualın balı (susmaya görə)
           <input value={points} onChange={(e) => setPoints(e.target.value)} inputMode="decimal" className={cn(field, "mt-1.5 h-11")} />
         </label>
         <label className="block text-sm font-semibold">
@@ -265,6 +278,7 @@ export function ExamPdfImport({ subjects, useBlob }: { subjects: { id: string; n
           {groups.map((g) => groupCard(g))}
           <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-3 rounded-2xl border border-border bg-surface p-4 shadow-pop">
             <Button type="button" disabled={busy !== "" || good.length === 0} onClick={save}>{busy === "save" ? "Yaradılır…" : `Qaralama sınaq yarat (${good.length} sual)`}</Button>
+            <span className="text-sm text-muted">Cəmi bal: <b>{Math.round(totalPts * 100) / 100}</b>{customCount > 0 && ` (${customCount} sualın balı xüsusi)`}</span>
             {drafts.length > good.length && <span className="text-sm text-muted">{drafts.length - good.length} natamam sual keçiləcək</span>}
           </div>
         </section>

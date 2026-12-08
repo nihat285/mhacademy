@@ -1,30 +1,27 @@
 "use server";
 
 import { del } from "@vercel/blob";
-import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { extractText, getDocumentProxy } from "unpdf";
 import { z } from "zod";
 import { db } from "@/db";
-import { questionPassageLinks, questionPassages } from "@/db/passage-schema";
-import { exams, examQuestions, questionOptions, questions } from "@/db/schema";
+import { exams, examQuestions, questionOptions, questionPassages, questions } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { AuthError, assertPermission } from "@/lib/auth";
-import { looksLikeAudio } from "@/lib/upload";
-import { isBlobAudioUrl, isOwnAudioUrl } from "@/lib/passages/rules";
 import { parseExamFromText, type ExamImportResult } from "@/lib/question-import";
 import { rateLimit } from "@/lib/rate-limit";
-import { slugify } from "@/lib/slug";
+import { uniqueSlug } from "./teacher";
 
 /**
  * Creates a whole exam straight from a PDF (or pasted text): the teacher uploads it, reviews and fixes the
  * extracted questions and reading-text/listening groups (see question-import.ts for the recognised layout),
  * and this saves everything as one new DRAFT exam — the teacher still reviews its settings and publishes it
- * from the usual exam editor. Each listening group needs its own audio (uploaded during review, through the
- * same /api/passages/audio route the passage editor uses — see components/teacher/exam-pdf-import.tsx);
- * each reading-text group needs its own text. A passage cannot be saved with neither (same rule as the
- * single-passage editor: src/lib/passages/rules.ts).
+ * from the usual exam editor. Listening audio is not in the PDF, so the teacher uploads it themselves during
+ * review (client-side, straight to Blob under audio/ — see /api/materials/upload); the resulting URL is just
+ * a plain string passed in alongside the rest of the group, the same way a lesson PDF's Blob URL is passed
+ * to addLessonMaterial. They can also skip this and attach audio later from the group's own page
+ * (/muellim/metnler/[id]).
  */
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -89,10 +86,9 @@ const groupSchema = z.object({
   /** Matches an item's groupKey; only used to link the two arrays, not stored. */
   key: z.number().int().positive(),
   kind: z.enum(["text", "listening"]),
-  title: z.string().trim().min(1, "Ad tələb olunur.").max(160, "Ad çox uzundur."),
-  /** Reading text (kind "text") or listening transcript (kind "listening"). */
+  title: z.string().trim().min(1, "Ad tələb olunur.").max(200, "Ad çox uzundur."),
   body: z.string().trim().max(20000, "Mətn çox uzundur."),
-  /** Audio URL from the /api/passages/audio upload (kind "listening" only); null if not uploaded. */
+  /** Blob URL from a client-side upload under audio/ (see /api/materials/upload); null if not uploaded yet. */
   audioUrl: z.string().trim().max(600).nullable(),
 });
 
@@ -101,6 +97,8 @@ const itemSchema = z.object({
   text: z.string().trim().min(5, "Sual mətni çox qısadır.").max(5000),
   options: z.array(z.string().trim().min(1).max(1000)).min(2).max(5),
   correct: z.number().int().min(0).max(4),
+  /** This question's own score; null/absent = use the exam-wide default (`points` below). */
+  points: z.number().min(0.25, "Bal ən azı 0.25 olmalıdır.").max(100, "Bal 100-dən çox ola bilməz.").nullable().optional(),
 });
 
 const createSchema = z.object({
@@ -116,23 +114,11 @@ const createSchema = z.object({
     .max(MAX_QUESTIONS, `Bir dəfəyə ən çox ${MAX_QUESTIONS} sual idxal etmək olar.`),
 });
 
-/** Files uploaded straight to Vercel Blob were never seen by our server: check their real first bytes before saving. */
-async function blobIsAudio(url: string): Promise<boolean> {
-  try {
-    const res = await fetch(url, { headers: { Range: "bytes=0-31" }, cache: "no-store", signal: AbortSignal.timeout(8000) });
-    if (!res.ok) return false;
-    return looksLikeAudio(Buffer.from(await res.arrayBuffer()).subarray(0, 32));
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Saves the reviewed PDF import as a new draft exam: the groups become reading-text/listening passages,
- * the questions go to the question bank (so they can be reused later) linked to their group via
- * question_passage_links, and a new exam is created with exactly those questions, in the order they
- * appeared in the source. Nothing is published here — the teacher reviews the exam's settings and
- * publishes it from the usual editor.
+ * the questions go to the question bank (so they can be reused later) linked to their group, and a new
+ * exam is created with exactly those questions, in the order they appeared in the source. Nothing is
+ * published here — the teacher reviews the exam's settings and publishes it from the usual editor.
  */
 export async function createExamFromImport(input: z.input<typeof createSchema>): Promise<Failure> {
   const u = await guard();
@@ -145,31 +131,20 @@ export async function createExamFromImport(input: z.input<typeof createSchema>):
   if (d.items.some((it) => it.groupKey !== null && !groupKeys.has(it.groupKey))) {
     return { error: "Daxili xəta: bir sual yanlış qrupa bağlıdır. Səhifəni yeniləyib yenidən cəhd edin." };
   }
-  // A passage needs either text or audio (same rule as the single-passage editor) — a reading group without its
-  // text, or a listening group without audio, has nothing to show the student.
-  const emptyGroup = d.groups.find((g) => (g.kind === "text" ? !g.body : !g.audioUrl));
-  if (emptyGroup) {
-    return {
-      error:
-        emptyGroup.kind === "text"
-          ? `"${emptyGroup.title}" üçün mətn yazın.`
-          : `"${emptyGroup.title}" üçün audio yükləyin.`,
-    };
-  }
+  const shortText = d.groups.find((g) => g.kind === "text" && g.body.length < 20);
+  if (shortText) return { error: `"${shortText.title}" mətni çox qısadır (ən azı 20 simvol).` };
   for (const g of d.groups) {
-    if (g.kind !== "listening" || !g.audioUrl) continue;
-    if (!isOwnAudioUrl(g.audioUrl, process.env.STORAGE_PUBLIC_BASE_URL)) return { error: "Yanlış audio ünvanı." };
-    if (isBlobAudioUrl(g.audioUrl) && !(await blobIsAudio(g.audioUrl))) return { error: `"${g.title}": yüklənən fayl audio deyil.` };
+    if (!g.audioUrl) continue;
+    let au: URL;
+    try {
+      au = new URL(g.audioUrl);
+    } catch {
+      return { error: "Yanlış audio ünvanı." };
+    }
+    if (au.protocol !== "https:" || !BLOB_HOST.test(au.hostname) || !au.pathname.startsWith("/audio/")) return { error: "Yanlış audio ünvanı." };
   }
 
-  const base = slugify(d.title, 120);
-  let slug = base;
-  for (let i = 1; i < 50; i++) {
-    const [hit] = await db.select({ x: exams.id }).from(exams).where(eq(exams.slug, slug)).limit(1);
-    if (!hit) break;
-    slug = `${base}-${i + 1}`;
-  }
-
+  const slug = await uniqueSlug(exams, exams.slug, d.title);
   const now = new Date();
   const examId = await db.transaction(async (tx) => {
     const passageIdByKey = new Map<number, string>();
@@ -179,19 +154,17 @@ export async function createExamFromImport(input: z.input<typeof createSchema>):
         .values({
           subjectId: d.subjectId,
           authorId: u.id,
+          kind: g.kind,
           title: g.title,
-          body: g.kind === "text" ? g.body || null : null,
-          transcript: g.kind === "listening" ? g.body || null : null,
-          audioUrl: g.kind === "listening" ? g.audioUrl : null,
+          body: g.body || null,
+          audioUrl: g.audioUrl || null,
           maxPlays: g.kind === "listening" ? 2 : null,
         })
         .returning({ id: questionPassages.id });
       passageIdByKey.set(g.key, row.id);
-      await audit(u.id, "passage.create", "question_passage", row.id, { via: "exam-import" });
     }
 
     const questionIds: string[] = [];
-    const links: { questionId: string; passageId: string }[] = [];
     for (const it of d.items) {
       const [q] = await tx
         .insert(questions)
@@ -201,18 +174,14 @@ export async function createExamFromImport(input: z.input<typeof createSchema>):
           type: "mcq" as const,
           difficulty: d.difficulty,
           text: it.text,
-          points: String(d.points),
+          points: String(it.points ?? d.points),
+          passageId: it.groupKey !== null ? (passageIdByKey.get(it.groupKey) ?? null) : null,
           source: "PDF idxalı",
         })
         .returning({ id: questions.id });
-      questionIds.push(q.id);
-      if (it.groupKey !== null) {
-        const passageId = passageIdByKey.get(it.groupKey);
-        if (passageId) links.push({ questionId: q.id, passageId });
-      }
       await tx.insert(questionOptions).values(it.options.map((text, i) => ({ questionId: q.id, orderIndex: i, text, isCorrect: i === it.correct })));
+      questionIds.push(q.id);
     }
-    if (links.length) await tx.insert(questionPassageLinks).values(links);
 
     const [exam] = await tx
       .insert(exams)
