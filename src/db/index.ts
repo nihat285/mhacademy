@@ -6,7 +6,7 @@ const globalForDb = globalThis as unknown as { __mhPool?: Pool };
 
 function createPool() {
   const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("DATABASE_URL is not set");
+    if (!url && process.env.NEXT_PHASE !== "phase-production-build") throw new Error("DATABASE_URL is not set");
   return new Pool({
     connectionString: url,
     max: Number(process.env.DB_POOL_MAX ?? 10),
