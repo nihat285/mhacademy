@@ -11,7 +11,7 @@ const text = (fd: FormData, k: string) => String(fd.get(k) ?? "");
 
 /** The admin's decision about one attempt. The events themselves can never be edited or deleted from here. */
 export async function reviewAction(_: ActionState, fd: FormData): Promise<ActionState> {
-  return run(async () => {
+   return run(async (): Promise<ActionState> => {
     const user = await getCurrentUser();
     if (!user) return { error: "Əvvəlcə daxil olun." };
     if (user.role !== "admin") return { error: "Bu əməliyyat yalnız idarə heyəti üçündür." };
