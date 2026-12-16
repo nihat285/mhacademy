@@ -33,6 +33,7 @@ export const TEACHER_NAV: PanelNavItem[] = [
 ];
 
 export const ADMIN_NAV: PanelNavItem[] = [
+  { href: "/idare/monitorinq", label: "Monitorinq", icon: "audit" },
   { href: "/idare", label: "İcmal", icon: "dashboard", exact: true },
   { href: "/idare/sagirdler", label: "Şagirdlər", icon: "users" },
   { href: "/idare/muellimler", label: "Müəllimlər", icon: "teachers" },
