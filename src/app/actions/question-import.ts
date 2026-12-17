@@ -12,7 +12,7 @@ import { AuthError, assertPermission } from "@/lib/auth";
 import { rateLimit } from "@/lib/rate-limit";
 import { parseQuestionsFromText, type ImportResult } from "@/lib/question-import";
 
-const MAX_PDF_BYTES = 10 * 1024 * 1024;
+const MAX_PDF_BYTES = 50 * 1024 * 1024;
 const MAX_QUESTIONS = 300;
 const BLOB_HOST = /^[a-z0-9-]+\.public\.blob\.vercel-storage\.com$/i;
 
@@ -51,7 +51,7 @@ export async function extractQuestionsFromPdf(url: string): Promise<ImportResult
     const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) return { error: "PDF faylı oxunmadı. Yenidən yükləyin." };
     const buf = await res.arrayBuffer();
-    if (buf.byteLength > MAX_PDF_BYTES) return { error: "PDF 10 MB-dan böyükdür." };
+    if (buf.byteLength > MAX_PDF_BYTES) return { error: "PDF 50 MB-dan böyükdür." };
     const text = await pdfToText(buf);
     if (text.replace(/\s/g, "").length < 20) return { error: "PDF-dən mətn oxuna bilmədi. Bu, skan olunmuş (şəkil) PDF ola bilər. Mətni əl ilə yapışdırmağı yoxlayın." };
     return parseQuestionsFromText(text);

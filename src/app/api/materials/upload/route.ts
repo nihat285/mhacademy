@@ -2,13 +2,13 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { NextResponse } from "next/server";
 import { AuthError, assertPermission, assertRole } from "@/lib/auth";
 
-const MAX_MATERIAL_BYTES = 10 * 1024 * 1024;
+const MAX_MATERIAL_BYTES = 50 * 1024 * 1024;
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 
 /**
  * Issues short-lived upload tokens for lesson PDFs (Vercel Blob client uploads, so the file goes straight
  * from the browser to Blob and never through our 4.5 MB function body limit). Only staff with the
- * `lessons.manage` permission get a token, only PDFs, only up to 10 MB. The row in `lesson_materials`
+ * `lessons.manage` permission get a token, only PDFs, only up to 50 MB. The row in `lesson_materials`
  * is created afterwards by the `addLessonMaterial` server action, which re-checks ownership.
  */
 export async function POST(request: Request) {

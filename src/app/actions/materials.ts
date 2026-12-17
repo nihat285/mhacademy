@@ -19,7 +19,7 @@ const addSchema = z.object({
   lessonId: z.uuid(),
   title: z.string().trim().min(2, "Ad ən azı 2 simvol olmalıdır.").max(120, "Ad çox uzundur."),
   url: z.string().url().max(1000),
-  size: z.number().int().positive().max(MAX_BYTES, "Fayl 10 MB-dan böyükdür."),
+  size: z.number().int().positive().max(MAX_BYTES, "Fayl 50 MB-dan böyükdür."),
 });
 
 async function actor(): Promise<CurrentUser | Res> {
