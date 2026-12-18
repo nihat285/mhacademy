@@ -46,7 +46,7 @@ function PdfField({ editing, sizeBytes }: { editing: boolean; sizeBytes?: number
         className="h-11 w-full rounded-xl border border-border-strong bg-surface px-3 py-2 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-surface-2 file:px-3 file:py-1.5 file:text-sm file:font-semibold"
       />
       <input type="hidden" name="fileUrl" value={url} />
-      <p className="mt-1.5 text-xs text-muted">Yalnız PDF, ən çoxu 10 MB.</p>
+      <p className="mt-1.5 text-xs text-muted">Yalnız PDF, ən çoxu 50 MB.</p>
       {busy && <p role="status" className="mt-1.5 text-sm text-muted">Yüklənir…</p>}
       {url && !busy && <p role="status" className="mt-1.5 text-sm font-medium text-success">Fayl yükləndi. Saxla düyməsinə basın.</p>}
       {err && <p role="alert" className="mt-1.5 text-sm font-medium text-danger">{err}</p>}
