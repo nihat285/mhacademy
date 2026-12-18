@@ -4,7 +4,7 @@ import { upload } from "@vercel/blob/client";
 import { FileText, Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
 
-const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_BYTES = 50 * 1024 * 1024;
 const MAX_FILES = 20;
 const formatSize = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
 

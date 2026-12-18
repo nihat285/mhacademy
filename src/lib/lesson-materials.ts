@@ -1,6 +1,6 @@
 import "server-only";
 
-export const MAX_MATERIAL_BYTES = 10 * 1024 * 1024;
+export const MAX_MATERIAL_BYTES = 50 * 1024 * 1024;
 export const MAX_MATERIALS_PER_LESSON = 20;
 
 /** Only files stored in our own Vercel Blob store, under materials/, may be registered (never arbitrary URLs). */

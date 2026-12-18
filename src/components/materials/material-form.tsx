@@ -12,7 +12,7 @@ export interface MaterialFormValues {
   id?: string; title?: string; subjectId?: string; description?: string; grade?: number | null; access?: string; published?: boolean; sizeBytes?: number | null;
 }
 
-const MAX_BYTES = 10 * 1024 * 1024;
+const MAX_BYTES = 50 * 1024 * 1024;
 
 /** The PDF goes straight to Vercel Blob (token from /api/materials/upload); the form submits only the returned url. */
 function PdfField({ editing, sizeBytes }: { editing: boolean; sizeBytes?: number | null }) {
