@@ -2,7 +2,7 @@ import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { NextResponse } from "next/server";
 import { AuthError, assertPermission, assertRole } from "@/lib/auth";
 
-const MAX_MATERIAL_BYTES = 10 * 1024 * 1024;
+const MAX_MATERIAL_BYTES = 50 * 1024 * 1024;
 const MAX_PHOTO_BYTES = 3 * 1024 * 1024;
 
 /**
