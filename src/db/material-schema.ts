@@ -19,8 +19,13 @@ export const libraryMaterials = pgTable(
     grade: integer("grade"),
     /** "public" = anyone, "members" = signed-in users only. */
     access: varchar("access", { length: 10 }).notNull().default("public"),
-    /** Never sent to the browser: downloads go through /materiallar/[id]/yukle, which checks access first. */
+    /**
+     * Never sent to the browser: downloads go through /materiallar/[id]/yukle, which checks access first.
+     * Mirrors the FIRST file of `library_material_files` so older code and single-file downloads keep working.
+     */
     fileUrl: text("file_url").notNull(),
+    /** Number of files in `library_material_files`. 1 = ordinary material, 2+ = material group. */
+    fileCount: integer("file_count").notNull().default(1),
     mimeType: varchar("mime_type", { length: 100 }).notNull().default("application/pdf"),
     sizeBytes: integer("size_bytes"),
     /**
@@ -39,6 +44,22 @@ export const libraryMaterials = pgTable(
     check("library_materials_access_ck", sql`${t.access} in ('public', 'members')`),
     check("library_materials_grade_ck", sql`${t.grade} is null or ${t.grade} between 1 and 11`),
   ],
+);
+
+/** The files of a material. A material with two or more files is shown as a "material group". */
+export const libraryMaterialFiles = pgTable(
+  "library_material_files",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    materialId: uuid("material_id").notNull().references(() => libraryMaterials.id, { onDelete: "cascade" }),
+    /** Never sent to the browser: downloads go through /materiallar/[id]/yukle?f=<id>. */
+    fileUrl: text("file_url").notNull(),
+    fileName: varchar("file_name", { length: 200 }).notNull(),
+    sizeBytes: integer("size_bytes"),
+    position: integer("position").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("library_material_files_material_idx").on(t.materialId, t.position)],
 );
 
 /** Classes (teacher groups) a restricted material is shown to. */

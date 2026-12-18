@@ -3,6 +3,8 @@ export type MaterialAccess = "public" | "members";
 
 export const ACCESS_LABEL: Record<MaterialAccess, string> = { public: "Hamıya açıq", members: "Yalnız qeydiyyatlı" };
 export const GRADES = Array.from({ length: 11 }, (_, i) => i + 1);
+/** A material with 2+ files is a "material group". */
+export const MAX_FILES_PER_MATERIAL = 30;
 
 export interface MaterialInput {
   subjectId: string;
@@ -39,9 +41,37 @@ export function validateMaterial(raw: { title: string; subjectId: string; descri
     else grade = n;
   }
   if (raw.access !== "public" && raw.access !== "members") e.access = "Giriş növünü seçin.";
-  if (!raw.hasFile) e.file = "PDF faylını yükləyin.";
+  if (!raw.hasFile) e.file = "Ən azı bir PDF faylı yükləyin.";
   if (Object.keys(e).length) return { ok: false, fieldErrors: e };
   return { ok: true, data: { subjectId: raw.subjectId, title, description, grade, access: raw.access as MaterialAccess, published: raw.published } };
+}
+
+/** Display name of one file: no path, no control characters, no ".pdf", at most 150 characters. */
+export function cleanFileName(raw: unknown, fallback: string): string {
+  const base = (String(raw ?? "").split(/[\\/]/).pop() ?? "").replace(/[\u0000-\u001f]/g, "").trim().replace(/\.pdf$/i, "").trim();
+  return base ? base.slice(0, 150) : fallback;
+}
+
+/** Pairs the `fileUrl` / `fileName` form fields (same order). Blank urls and repeated urls are dropped, the order is kept. */
+export function pairFiles(urls: unknown[], names: unknown[]): { url: string; name: string }[] {
+  const out: { url: string; name: string }[] = [];
+  const seen = new Set<string>();
+  urls.forEach((u, i) => {
+    const url = typeof u === "string" ? u.trim() : "";
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    out.push({ url, name: cleanFileName(names[i], `Fayl ${out.length + 1}`) });
+  });
+  return out;
+}
+
+/** Ids of files to remove: only valid uuids, no duplicates. */
+export const cleanFileIds = (raw: unknown[]): string[] => cleanClassIds(raw);
+
+/** Total size of a list of files; null when no size is known. */
+export function totalSize(files: { size: number | null }[]): number | null {
+  const known = files.filter((f) => typeof f.size === "number");
+  return known.length ? known.reduce((a, f) => a + (f.size as number), 0) : null;
 }
 
 /** Only files that were uploaded by our own Blob upload route (folder `materials/`, PDF) are accepted. */
