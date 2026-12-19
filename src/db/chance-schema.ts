@@ -12,13 +12,13 @@ export const admissionProfiles = pgTable(
   "admission_profiles",
   {
     userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
-    /** "1", "2", "3dt", "3tc" or "4": see PROFILES in lib/chance/rules.ts. */
+    /** "1rk", "1ri", "2", "3dt", "3tc" or "4": see PROFILES in lib/chance/rules.ts. */
     profile: varchar("profile", { length: 4 }).notNull(),
     graduationScore: numeric("graduation_score", { precision: 4, scale: 1 }),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check("admission_profiles_profile_ck", sql`${t.profile} in ('1', '2', '3dt', '3tc', '4')`),
+    check("admission_profiles_profile_ck", sql`${t.profile} in ('1rk', '1ri', '2', '3dt', '3tc', '4')`),
     check("admission_profiles_grad_ck", sql`${t.graduationScore} is null or ${t.graduationScore} between 0 and 300`),
   ],
 );

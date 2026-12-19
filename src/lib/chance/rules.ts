@@ -1,6 +1,6 @@
 /** Pure rules for "Mənim şansım". No DB, no I/O. */
 
-export type ProfileId = "1" | "2" | "3dt" | "3tc" | "4";
+export type ProfileId = "1rk" | "1ri" | "2" | "3dt" | "3tc" | "4";
 export interface SubjectSlot {
   /** Matched against subject names (accent-insensitive, see matchesKey). */
   key: string;
@@ -12,12 +12,13 @@ export interface Profile { label: string; groupNo: number; slots: [SubjectSlot, 
 
 /**
  * Second-stage (blok) subjects and weights per DİM group, from the official "Balların hesablanma qaydası" (dim.gov.az):
- * I: Riyaziyyat 1.5, Fizika 1.5, Kimya 1. II: Riyaziyyat 1.5, Coğrafiya 1.5, Tarix 1. III (DT): Azərbaycan dili 1.5, Tarix 1.5,
+ * I (RK altqrupu): Riyaziyyat 1.5, Fizika 1.5, Kimya 1. I (Rİ altqrupu): Riyaziyyat 1.5, Fizika 1.5, İnformatika 1. II: Riyaziyyat 1.5, Coğrafiya 1.5, Tarix 1. III (DT): Azərbaycan dili 1.5, Tarix 1.5,
  * Ədəbiyyat 1. III (TC): Azərbaycan dili 1.5, Tarix 1.5, Coğrafiya 1. IV: Biologiya 1.5, Kimya 1.5, Fizika 1.
  * Each subject is worth at most 100, so the block is at most 1.5×100 + 1.5×100 + 100 = 400.
  */
 export const PROFILES: Record<ProfileId, Profile> = {
-  "1": { label: "I qrup", groupNo: 1, slots: [{ key: "riyaziyyat", label: "Riyaziyyat", weight: 1.5 }, { key: "fizika", label: "Fizika", weight: 1.5 }, { key: "kimya", label: "Kimya", weight: 1 }] },
+  "1rk": { label: "I qrup (RK)", groupNo: 1, slots: [{ key: "riyaziyyat", label: "Riyaziyyat", weight: 1.5 }, { key: "fizika", label: "Fizika", weight: 1.5 }, { key: "kimya", label: "Kimya", weight: 1 }] },
+  "1ri": { label: "I qrup (Rİ)", groupNo: 1, slots: [{ key: "riyaziyyat", label: "Riyaziyyat", weight: 1.5 }, { key: "fizika", label: "Fizika", weight: 1.5 }, { key: "informatika", label: "İnformatika", weight: 1 }] },
   "2": { label: "II qrup", groupNo: 2, slots: [{ key: "riyaziyyat", label: "Riyaziyyat", weight: 1.5 }, { key: "cografiya", label: "Coğrafiya", weight: 1.5 }, { key: "tarix", label: "Tarix", weight: 1 }] },
   "3dt": { label: "III qrup (DT)", groupNo: 3, slots: [{ key: "azerbaycan dili", label: "Azərbaycan dili", weight: 1.5 }, { key: "tarix", label: "Tarix", weight: 1.5 }, { key: "edebiyyat", label: "Ədəbiyyat", weight: 1 }] },
   "3tc": { label: "III qrup (TC)", groupNo: 3, slots: [{ key: "azerbaycan dili", label: "Azərbaycan dili", weight: 1.5 }, { key: "tarix", label: "Tarix", weight: 1.5 }, { key: "cografiya", label: "Coğrafiya", weight: 1 }] },

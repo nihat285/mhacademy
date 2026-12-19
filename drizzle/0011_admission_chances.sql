@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS "admission_profiles" (
 	"profile" varchar(4) NOT NULL,
 	"graduation_score" numeric(4, 1),
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "admission_profiles_profile_ck" CHECK ("profile" in ('1', '2', '3dt', '3tc', '4')),
+	CONSTRAINT "admission_profiles_profile_ck" CHECK ("profile" in ('1rk', '1ri', '2', '3dt', '3tc', '4')),
 	CONSTRAINT "admission_profiles_grad_ck" CHECK ("graduation_score" is null or "graduation_score" between 0 and 300)
 );
 CREATE TABLE IF NOT EXISTS "admission_targets" (
