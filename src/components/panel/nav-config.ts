@@ -7,6 +7,7 @@ export const STUDENT_NAV: PanelNavItem[] = [
   { href: "/panel/esseler", label: "Esselər", icon: "lessons" },
   { href: "/materiallar", label: "Materiallar", icon: "lessons" },
   { href: "/panel/neticelerim", label: "Nəticələrim", icon: "history" },
+  { href: "/panel/sans", label: "Mənim şansım", icon: "results" },
   { href: "/panel/sehvlerim", label: "Səhvlərim", icon: "mistakes" },
   { href: "/panel/tekrar", label: "Təkrar", icon: "practice" },
   { href: "/panel/yadda-saxlananlar", label: "Yadda saxlanılanlar", icon: "saved" },
